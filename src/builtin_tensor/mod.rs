@@ -4,6 +4,8 @@ pub mod error;
 pub mod position;
 // buffer layout utilities
 pub mod layout;
+// element-wise arithmetic ops (std::ops)
+pub mod ops;
 // slice like slicing
 //pub mod slice;
 // owned tensor
