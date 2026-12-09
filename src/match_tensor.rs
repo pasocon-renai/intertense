@@ -1,4 +1,3 @@
-#[cfg(feature="match-tensor")]
 impl CellPattern{
 	pub fn default_transform_cost <S:AsRef<str>>(&self,s:S)->f32{self.diff_lev_transform_cost(1.0,1.0,1.0,5.0,s)}
 	/// builtin transformation cost function that uses levenstein*levscale for strings, xor*boolscale for bool, difference*diffscale for numbers, and parsescale when the string is not parsable

@@ -126,6 +126,7 @@ impl ReadSheet<&Worksheet> for Tens<f32>{
 		while indices.len()>self.rank(){
 			self.unsqueeze_dim(0);
 		}
+		assert!(self.rank()>1);
 
 		self.pad_dim_to(-2,xstop as usize,f32::NAN);
 		self.pad_dim_to(-1,ystop as usize,f32::NAN);
@@ -180,7 +181,7 @@ mod tests{
 			"Maximum LTV/CLTV",				"",						">= 1.00",	"",						"",
 			"Minimum Credit Score",			"Maximum Loan Amount",	"Purchase",	"Rate/Term Refinance",	"Cash-Out Refinance",
 			"700",							"1000000",				"80",		"80",					"80*",
-			"",								"1500000",				"80",		"75",					"75",
+			"",								"1500000",				"80",		"80",					"75",
 			"",								"2000000",				"75",		"70",					"70",
 			"",								"3000000",				"70",		"65",					"65",
 			"",								"3500000",				"70",		"65",					"NA",
@@ -235,7 +236,7 @@ mod tests{
 		assert!(numbers[[0,0,0]].is_nan());
 		assert!(numbers[[0,0,1]].is_nan());
 		assert!(numbers[[0,1,0]].is_nan());
-		assert_eq!(numbers.tensor().slice(&[1..2,2..4,3..8]).swap_dims(-1,-2).tens().flat_vec(None),vec![80.0,80.0,80.0,75.0,75.0,70.0,70.0,65.0,70.0,65.0]);
+		assert_eq!(numbers.tensor().slice(&[1..2,2..4,3..8]).swap_dims(-1,-2).tens().flat_vec(None),vec![80.0,80.0,80.0,80.0,75.0,70.0,70.0,65.0,70.0,65.0]);
 		assert_eq!(text[[0,0,1]],"test");
 	}
 	use super::*;
