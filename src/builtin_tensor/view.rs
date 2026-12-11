@@ -727,6 +727,48 @@ impl<E> View<E>{
 		Tens::from_inner(buffer,layout)
 	}
 	#[track_caller]
+	/// apply a function to every component of the mutual broadcast of self and other, returning a new tensor. panics if either layout is invalid for its buffer, or if the dims are not broadcast compatible
+	pub fn map_2<X,F,Y>(&self,other:&View<X>,mut f:F)->Tens<Y> where F:FnMut(&E,&X)->Y{
+		if self.dims()==other.dims()&&self.is_layout_normalized()&&other.is_layout_normalized(){
+			let buffer=unsafe{		// safety: both layouts are normalized with count==buffer len, so as in map's fast path each ptr is valid for references up to ptr+len. with both layouts normalized, iterating each buffer yields components in the same logical order
+				let (pa,pb)=(self.as_ptr(),other.as_ptr());
+				let len=self.get_len();
+				slice::from_raw_parts(pa,len).iter().zip(slice::from_raw_parts(pb,len)).map(|(a,b)|f(a,b)).collect()
+			};					// the result will have normalized layout
+			return Tens::from_inner(buffer,Layout::new(self.dims()));
+		}
+		error::unwrap_or_panic(self.validate());
+		error::unwrap_or_panic(other.validate());
+		error::unwrap_or_panic(error::check_broadcast(self.dims(),other.dims()).map_err(|e|e.with_op("map_2")));
+
+		let rank=self.rank().max(other.rank());
+		let mut dims=vec![1;rank];
+		let (mut sa,mut sb)=(vec![0isize;rank],vec![0isize;rank]);
+		for (ix,(&d,&s)) in self.dims().iter().zip(self.strides()).enumerate(){
+			let ix=rank-self.rank()+ix;
+			if d!=1{dims[ix]=d}
+			sa[ix]=if d==1{0}else{s}
+		}
+		for (ix,(&d,&s)) in other.dims().iter().zip(other.strides()).enumerate(){
+			let ix=rank-other.rank()+ix;
+			if d!=1{dims[ix]=d}
+			sb[ix]=if d==1{0}else{s}
+		}
+		let count=error::unwrap_or_panic(error::checked_count(&dims).map_err(|e|e.with_op("map_2")));
+		let la=Layout::from_inner(dims.clone(),sa);
+		let lb=Layout::from_inner(dims,sb);
+
+		let mut buffer=Vec::with_capacity(count);
+		for px in PositionIter::new(la.dims()){
+			let px=px.as_slice();
+			unsafe{		// safety: both layouts are validated against their buffers above, and broadcasting only replaces the dims of 1 with 0 strides, so each computed offset is a valid component offset of the respective view
+				let (oa,ob)=(position::compute_offset(la.dims(),px,la.strides()),position::compute_offset(lb.dims(),px,lb.strides()));
+				buffer.push(f(&*self.as_ptr().add(oa),&*other.as_ptr().add(ob)))
+			}
+		}									// the result will have normalized layout
+		Tens::from_inner(buffer,Layout::new(la.dims()))
+	}
+	#[track_caller]
 	/// apply a function to every component. panics if the layout is not mutably valid for the buffer
 	pub fn map_in_place<F:FnMut(&mut E)>(&mut self,mut f:F)->&mut Self{
 		if self.is_layout_normalized(){
@@ -978,6 +1020,42 @@ mod tests{
 
 		t.as_mut_view().map_in_place(|x|*x+=1);
 		assert_eq!(t.buffer(),[102,103,202,203,302,303,112,113,212,213,312,313]);
+	}
+	#[test]
+	fn map_2_same_dims_fast_and_slow_paths_agree(){
+		// both normalized with the same dims: fast path. same logical values stored in a transposed (non-normalized) buffer: slow path
+		let fast_a=Tens::from_inner(vec![1,2,3,4],Layout::new([2,2]));
+		let fast_b=Tens::from_inner(vec![10,20,30,40],Layout::new([2,2]));
+		let slow_a=Tens::from_inner(vec![1,3,2,4],Layout::from_inner(vec![2,2],vec![1,2]));
+		let slow_b=Tens::from_inner(vec![10,30,20,40],Layout::from_inner(vec![2,2],vec![1,2]));
+
+		let expected=Tens::from_inner(vec![11,22,33,44],Layout::new([2,2]));
+
+		assert!(!slow_a.as_view().is_layout_normalized());
+		assert_eq!(fast_a.as_view().map_2(&fast_b,|a,b|a+b).view(),expected.view());
+		assert_eq!(slow_a.as_view().map_2(&slow_b,|a,b|a+b).view(),expected.view());
+	}
+	#[test]
+	fn map_2_broadcasts_and_mixes_types(){
+		let a=Tens::new(vec![1.0,2.0,3.0,4.0],[2,2]);
+		let b=Tens::vector(vec![10,20]);
+		// row broadcast against (2,2), with mixed element types
+		let sum:Tens<f64>=a.as_view().map_2(&b,|x,y|x+*y as f64);
+		assert_eq!(sum.flat_vec(None),vec![11.0,22.0,13.0,24.0]);
+		// rank broadcast: scalar against (2,2)
+		let s=Tens::scalar(100.0);
+		assert_eq!(a.as_view().map_2(&s,|x,y|x+y).flat_vec(None),vec![101.0,102.0,103.0,104.0]);
+		// singleton dims broadcast to (2,3)
+		let col=Tens::new(vec![100,200],[2,1]);
+		let row=Tens::new(vec![1,2,3],[1,3]);
+		assert_eq!(col.as_view().map_2(&row,|x,y|x+y).flat_vec(None),vec![101,102,103,201,202,203]);
+	}
+	#[test]
+	#[should_panic]
+	fn map_2_incompatible_dims_panics(){
+		let a=Tens::vector(vec![1,2,3]);
+		let b=Tens::vector(vec![1,2]);
+		a.as_view().map_2(&b,|x,y|x+y);
 	}
 
 	use super::*;
