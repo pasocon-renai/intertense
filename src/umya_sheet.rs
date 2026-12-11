@@ -170,6 +170,83 @@ impl ReadSheet<&Worksheet> for Tens<f64>{
 		}
 	}
 }
+impl WriteSheet<Spreadsheet> for Tens<String>{
+	fn write_sheet(&self,sheet:&mut Spreadsheet){
+		let t=sheeted(self);
+		for n in 0..t.dims()[0]{
+			let grid=t.slice_dim(0,n..n+1).squeeze_dim(0);
+			write_grid(worksheet_at(sheet,n),&grid,|ws,x,y,e|{ws.get_cell_mut((x,y)).set_value(e.clone());});
+		}
+	}
+}
+impl WriteSheet<Spreadsheet> for Tens<f32>{
+	fn write_sheet(&self,sheet:&mut Spreadsheet){
+		let t=sheeted(self);
+		for n in 0..t.dims()[0]{
+			let grid=t.slice_dim(0,n..n+1).squeeze_dim(0);
+									// NaN cells are left empty, which read back as NaN
+			write_grid(worksheet_at(sheet,n),&grid,|ws,x,y,e|if !e.is_nan(){ws.get_cell_mut((x,y)).set_value_number(*e);});
+		}
+	}
+}
+impl WriteSheet<Spreadsheet> for Tens<f64>{
+	fn write_sheet(&self,sheet:&mut Spreadsheet){
+		let t=sheeted(self);
+		for n in 0..t.dims()[0]{
+			let grid=t.slice_dim(0,n..n+1).squeeze_dim(0);
+									// NaN cells are left empty, which read back as NaN
+			write_grid(worksheet_at(sheet,n),&grid,|ws,x,y,e|if !e.is_nan(){ws.get_cell_mut((x,y)).set_value_number(*e);});
+		}
+	}
+}
+impl WriteSheet<Worksheet> for Tens<String>{
+	fn write_sheet(&self,ws:&mut Worksheet){
+		assert_eq!(self.rank(),2,"cannot write a rank {} tensor to a single worksheet. expected rank 2 [columns,rows]",self.rank());
+		write_grid(ws,self.as_view(),|ws,x,y,e|{ws.get_cell_mut((x,y)).set_value(e.clone());});
+	}
+}
+impl WriteSheet<Worksheet> for Tens<f32>{
+	fn write_sheet(&self,ws:&mut Worksheet){
+		assert_eq!(self.rank(),2,"cannot write a rank {} tensor to a single worksheet. expected rank 2 [columns,rows]",self.rank());
+									// NaN cells are left empty, which read back as NaN
+		write_grid(ws,self.as_view(),|ws,x,y,e|if !e.is_nan(){ws.get_cell_mut((x,y)).set_value_number(*e);});
+	}
+}
+impl WriteSheet<Worksheet> for Tens<f64>{
+	fn write_sheet(&self,ws:&mut Worksheet){
+		assert_eq!(self.rank(),2,"cannot write a rank {} tensor to a single worksheet. expected rank 2 [columns,rows]",self.rank());
+									// NaN cells are left empty, which read back as NaN
+		write_grid(ws,self.as_view(),|ws,x,y,e|if !e.is_nan(){ws.get_cell_mut((x,y)).set_value_number(*e);});
+	}
+}
+/// normalize a tensor for writing to a spreadsheet to rank 3 [sheets,columns,rows]. rank 2 [columns,rows] means a single sheet. panics on other ranks
+fn sheeted<'a,E>(t:&'a Tens<E>)->ViewRef<'a,E>{
+	let v=t.view_ref();
+	match t.rank(){
+		2=>v.unsqueeze_dim(0),
+		3=>v,
+		r=>panic!("cannot write a rank {r} tensor to a spreadsheet. expected rank 2 [columns,rows] or 3 [sheets,columns,rows]")
+	}
+}
+/// write the components of a rank 2 view into a worksheet's cells. coordinates are 1-based column and row, matching ReadSheet
+fn write_grid<E>(ws:&mut Worksheet,v:&View<E>,mut set:impl FnMut(&mut Worksheet,u32,u32,&E)){
+	assert_eq!(v.rank(),2);
+	let (cols,rows)=(v.dims()[0],v.dims()[1]);
+
+	for x in 0..cols{
+		for y in 0..rows{
+			set(ws,(x+1) as u32,(y+1) as u32,&v[[x as isize,y as isize]]);
+		}
+	}
+}
+/// get the worksheet at the index, creating numbered worksheets as needed. panics if a worksheet cannot be created
+fn worksheet_at<'a>(sheet:&'a mut Spreadsheet,index:usize)->&'a mut Worksheet{
+	while sheet.get_sheet_count()<=index{
+		let count=sheet.get_sheet_count()+1;
+		if let Err(e)=sheet.new_sheet(format!("Sheet{count}")){panic!("cannot create worksheet {count} for sheet index {index}: {e}")}
+	}
+	sheet.get_sheet_mut(&index).expect("worksheet should exist after creation")
+}
 #[cfg(test)]
 mod tests{
 	#[test]
@@ -239,6 +316,43 @@ mod tests{
 		assert_eq!(numbers.tensor().slice(&[1..2,2..4,3..8]).swap_dims(-1,-2).tens().flat_vec(None),vec![80.0,80.0,80.0,80.0,75.0,70.0,70.0,65.0,70.0,65.0]);
 		assert_eq!(text[[0,0,1]],"test");
 	}
+	#[test]
+	fn write_read_round_trip_spreadsheet(){
+		let data:Tens<String>=Tens::new(vec!["a".into(),"b".into(),"c".into(),"d".into(),"e".into(),"f".into()],[1,2,3]);
+		let mut sheet=Spreadsheet::default();
+		data.write_sheet(&mut sheet);
+		let back:Tens<String>=Tens::from_sheet(&sheet);
+		assert_eq!(back,data);
+	}
+	#[test]
+	fn write_read_round_trip_rank2_spreadsheet(){
+		let flat:Tens<String>=Tens::new(vec!["a".into(),"b".into(),"c".into(),"d".into(),"e".into(),"f".into()],[2,3]);
+		let mut sheet=Spreadsheet::default();
+		flat.write_sheet(&mut sheet);
+		let back:Tens<String>=Tens::from_sheet(&sheet);
+		assert_eq!(back.dims(),[1,2,3]);
+		assert_eq!(back.as_view().squeeze_dim(0),flat);
+	}
+	#[test]
+	fn write_read_round_trip_numbers(){
+		let data:Tens<f64>=Tens::new(vec![1.0,f64::NAN,3.0,4.0],[2,2]);
+		let mut sheet=Spreadsheet::default();
+		data.write_sheet(&mut sheet);
+		let back:Tens<f64>=Tens::from_sheet(&sheet);
+		assert_eq!(back.dims(),[1,2,2]);
+		assert_eq!(back[[0,0,0]],1.0);
+		assert!(back[[0,0,1]].is_nan(),"NaN cells are left empty and read back as NaN");
+		assert_eq!(back[[0,1,0]],3.0);
+		assert_eq!(back[[0,1,1]],4.0);
+
+		let data32:Tens<f32>=Tens::new(vec![1.0,2.0,3.0],[1,3]);
+		let mut ws=Worksheet::default();
+		data32.write_sheet(&mut ws);
+		assert_eq!(ws.get_cell((1,1)).unwrap().get_value_number(),Some(1.0));
+		assert_eq!(ws.get_cell((1,2)).unwrap().get_value_number(),Some(2.0));
+		assert_eq!(ws.get_cell((1,3)).unwrap().get_value_number(),Some(3.0));
+		assert!(ws.get_cell((2,1)).is_none());
+	}
 	use super::*;
 }
 /// provide function for loading spreadsheet to tensor by path refs
@@ -258,7 +372,12 @@ pub trait ReadSheet<S>{
 	/// reads the tensor from excel format
 	fn read_sheet(&mut self,indices:&mut [isize],sheet:S);
 }
-use crate::builtin_tensor::Tens;
+/// how to write the columns of a tensor into a spreadsheet. dims: [sheets, columns, rows] for `&mut Spreadsheet` (rank 2 [columns,rows] means a single sheet), [columns,rows] for `&mut Worksheet`. NaN components are left as empty cells, which read back as NaN
+pub trait WriteSheet<S>{
+	/// writes the tensor into the spreadsheet
+	fn write_sheet(&self,sheet:&mut S);
+}
+use crate::builtin_tensor::{Tens,View,view::ViewRef};
 use std::{
 	io::{Error as IOError,ErrorKind as IOErrorKind,Result as IOResult},path::Path
 };

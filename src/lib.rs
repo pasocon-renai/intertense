@@ -7,9 +7,6 @@ impl<I:Error,O:Error> Error for ConversionError<I,O>{}
 #[derive(Clone,Copy,Debug,Eq,Hash,PartialEq)]
 pub enum ConversionError<I,O>{Input(I),Output(O)}
 
-//#[cfg(any(feature="match-tensor",feature="umya-sheet"))]
-// functionality in common with excel and matching related features, named after the xmatch function
-//mod xmatch;
 /// Builtin tensor functionality.
 /// For this library's purposes...
 /// An **axis** is an abstract geometric direction in which tensor components may be arranged. For consistency with common tensor operation names, _dim rather than _axis suffix may be applied to function names that apply to a specific axis
@@ -38,9 +35,6 @@ pub mod nd_array;
 #[cfg(feature="umya-sheet")]
 ///excel-like spreadsheet ops
 pub mod sheet_ops;
-//#[cfg(feature="serial")]
-// serde as a tensor
-//pub mod serde_tensor;
 #[cfg(feature="umya-sheet")]
 /// excel interop with umya spreadsheet
 pub mod umya_sheet;
